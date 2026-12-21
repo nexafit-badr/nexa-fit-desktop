@@ -1,0 +1,145 @@
+name: Verify Windows install
+
+# Proves the published installer really installs, runs, updates and uninstalls
+# on a clean Windows machine. Publishes nothing.
+on:
+  workflow_dispatch:
+    inputs:
+      version:
+        description: Published version to verify
+        default: '1.0.8'
+        required: true
+      expected_build:
+        description: Live site build stamp the app should pick up
+        default: '2026-12-22zu'
+        required: true
+
+permissions:
+  contents: read
+
+jobs:
+  verify:
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '20'
+
+      - name: Install dev dependencies for the updater probe
+        run: npm install --no-audit --no-fund
+
+      - name: Download the published installer with no credentials
+        shell: pwsh
+        run: |
+          $v = "${{ inputs.version }}"
+          $url = "https://github.com/nexafit-badr/nexa-fit-desktop/releases/download/v$v/NexaFit-Setup-$v.exe"
+          $dir = Join-Path $env:RUNNER_TEMP 'dl'
+          New-Item -ItemType Directory -Force -Path $dir | Out-Null
+          Invoke-WebRequest -Uri $url -OutFile (Join-Path $dir 'setup.exe') -MaximumRedirection 5
+          $f = Get-Item (Join-Path $dir 'setup.exe')
+          $sha = (Get-FileHash $f.FullName -Algorithm SHA256).Hash.ToLower()
+          $b64 = [Convert]::ToBase64String([Security.Cryptography.SHA512]::Create().ComputeHash([IO.File]::ReadAllBytes($f.FullName)))
+          "installer bytes : $($f.Length)"
+          "installer sha256: $sha"
+          "installer sha512: $b64"
+          $yml = Invoke-WebRequest -Uri "https://github.com/nexafit-badr/nexa-fit-desktop/releases/download/v$v/latest.yml" | Select-Object -ExpandProperty Content
+          "latest.yml:"; $yml
+          $declared = ([regex]'sha512:\s*(\S+)').Match($yml).Groups[1].Value
+          $declaredSize = ([regex]'size:\s*(\d+)').Match($yml).Groups[1].Value
+          "CHECK latest.yml sha512 matches file : $($declared -eq $b64)"
+          "CHECK latest.yml size matches file   : $([int]$declaredSize -eq $f.Length)"
+          "CHECK latest.yml version             : $(([regex]'version:\s*(\S+)').Match($yml).Groups[1].Value)"
+          if ($declared -ne $b64 -or [int]$declaredSize -ne $f.Length) { throw 'latest.yml does not match the installer' }
+
+      - name: Old portable build first, to prove the two can coexist
+        shell: pwsh
+        run: |
+          $zip = Join-Path $env:RUNNER_TEMP 'old.zip'
+          Invoke-WebRequest -Uri 'https://github.com/nexafit-badr/nexa-fit-downloads/releases/download/v1.0.7/NexaFit-Setup-1.0.7.zip' -OutFile $zip
+          $old = 'C:\old-nexafit'
+          Expand-Archive -Path $zip -DestinationPath $old -Force
+          "old build files: $((Get-ChildItem $old -Recurse -File).Count)"
+          $p = Start-Process -FilePath (Join-Path $old 'Nexa Fit.exe') -PassThru
+          Start-Sleep -Seconds 25
+          $alive = -not $p.HasExited
+          "CHECK old 1.0.7 process alive : $alive"
+          $stampFile = Join-Path $env:APPDATA 'Nexa Fit\build-stamp.txt'
+          "old app userData stamp file   : $stampFile exists=$(Test-Path $stampFile) value=$(if (Test-Path $stampFile) { (Get-Content $stampFile -Raw).Trim() } else { 'none' })"
+          if (-not $p.HasExited) { Stop-Process -Id $p.Id -Force }
+          if (-not $alive) { throw 'the 1.0.7 build did not stay running' }
+
+      - name: Silent install
+        shell: pwsh
+        run: |
+          $setup = Join-Path $env:RUNNER_TEMP 'dl\setup.exe'
+          $p = Start-Process -FilePath $setup -ArgumentList '/S' -PassThru -Wait
+          "installer exit code: $($p.ExitCode)"
+          $dir = Join-Path $env:LOCALAPPDATA 'Programs\Nexa Fit'
+          Start-Sleep -Seconds 5
+          "CHECK install dir exists : $(Test-Path $dir)"
+          if (Test-Path $dir) { Get-ChildItem $dir | Select-Object Name, Length | Format-Table -AutoSize | Out-String | Write-Host }
+          $exe = Join-Path $dir 'Nexa Fit.exe'
+          "CHECK Nexa Fit.exe present : $(Test-Path $exe)"
+          if (Test-Path $exe) { "installed exe version: " + (Get-Item $exe).VersionInfo.FileVersion }
+          $entry = Get-ChildItem 'HKCU:\Software\Microsoft\Windows\CurrentVersion\Uninstall' -ErrorAction SilentlyContinue |
+                   ForEach-Object { Get-ItemProperty $_.PSPath } | Where-Object { $_.DisplayName -like 'Nexa Fit*' }
+          if ($entry) {
+            "CHECK uninstall entry       : $($entry.DisplayName)"
+            "CHECK uninstall version     : $($entry.DisplayVersion)"
+            "CHECK uninstall string      : $($entry.UninstallString)"
+            "CHECK install location      : $($entry.InstallLocation)"
+            "CHECK desktop shortcut      : $(Test-Path (Join-Path ([Environment]::GetFolderPath('Desktop')) 'Nexa Fit.lnk'))"
+            "CHECK start menu shortcut   : $(Test-Path (Join-Path $env:APPDATA 'Microsoft\Windows\Start Menu\Programs\Nexa Fit.lnk'))"
+          } else { throw 'no uninstall entry registered' }
+          if (-not (Test-Path $exe)) { throw 'Nexa Fit.exe was not installed' }
+
+      - name: Run the installed app and prove it talks to the live site
+        shell: pwsh
+        run: |
+          $exe = Join-Path $env:LOCALAPPDATA 'Programs\Nexa Fit\Nexa Fit.exe'
+          $stampFile = Join-Path $env:APPDATA 'Nexa Fit\build-stamp.txt'
+          if (Test-Path $stampFile) { Remove-Item $stampFile -Force }
+          $p = Start-Process -FilePath $exe -PassThru
+          Start-Sleep -Seconds 40
+          "CHECK installed app alive        : $(-not $p.HasExited)"
+          $stamp = if (Test-Path $stampFile) { (Get-Content $stampFile -Raw).Trim() } else { '' }
+          "CHECK build stamp written        : '$stamp'"
+          "CHECK stamp equals live build    : $($stamp -eq '${{ inputs.expected_build }}')"
+          Get-Process -Name 'Nexa Fit' -ErrorAction SilentlyContinue | Select-Object Id, ProcessName, WorkingSet | Format-Table -AutoSize | Out-String | Write-Host
+          if (-not $p.HasExited) { Stop-Process -Id $p.Id -Force }
+          if ($stamp -ne '${{ inputs.expected_build }}') { throw "the app did not pick up the live build stamp ($stamp)" }
+
+      - name: Updater reads the real published feed
+        shell: pwsh
+        run: |
+          $out = & npx electron test/updater-probe.js 2>&1 | Out-String
+          Write-Host $out
+          "CHECK real feed reported no update at 1.0.8 : $($out -match 'RESULT update-not-available latest=1\.0\.8')"
+          if ($out -notmatch 'RESULT update-not-available latest=1\.0\.8') { throw 'updater did not read the published feed as expected' }
+        env:
+          PROBE_MODE: real
+
+      - name: Updater finds a newer version on a test feed
+        shell: pwsh
+        run: |
+          $out = & npx electron test/updater-probe.js 2>&1 | Out-String
+          Write-Host $out
+          "CHECK test feed reported update 1.0.9 : $($out -match 'RESULT update-available version=1\.0\.9')"
+          if ($out -notmatch 'RESULT update-available version=1\.0\.9') { throw 'updater did not detect the newer version' }
+        env:
+          PROBE_MODE: fake
+
+      - name: Uninstall and check what survives
+        shell: pwsh
+        run: |
+          $dir = Join-Path $env:LOCALAPPDATA 'Programs\Nexa Fit'
+          $un = Join-Path $dir 'Uninstall Nexa Fit.exe'
+          if (Test-Path $un) { $p = Start-Process -FilePath $un -ArgumentList '/S' -PassThru -Wait; "uninstall exit code: $($p.ExitCode)" }
+          Start-Sleep -Seconds 10
+          "CHECK install dir removed : $(-not (Test-Path $dir))"
+          $entry = Get-ChildItem 'HKCU:\Software\Microsoft\Windows\CurrentVersion\Uninstall' -ErrorAction SilentlyContinue |
+                   ForEach-Object { Get-ItemProperty $_.PSPath } | Where-Object { $_.DisplayName -like 'Nexa Fit*' }
+          "CHECK uninstall entry gone: $(-not $entry)"
+          "CHECK user settings kept  : $(Test-Path (Join-Path $env:APPDATA 'Nexa Fit'))"
+          Get-ChildItem (Join-Path $env:APPDATA 'Nexa Fit') -ErrorAction SilentlyContinue | Select-Object Name | Format-Table -AutoSize | Out-String | Write-Host
