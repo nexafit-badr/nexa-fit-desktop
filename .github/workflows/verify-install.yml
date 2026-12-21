@@ -43,7 +43,9 @@ jobs:
           "installer bytes : $($f.Length)"
           "installer sha256: $sha"
           "installer sha512: $b64"
-          $yml = Invoke-WebRequest -Uri "https://github.com/nexafit-badr/nexa-fit-desktop/releases/download/v$v/latest.yml" | Select-Object -ExpandProperty Content
+          $resp = Invoke-WebRequest -Uri "https://github.com/nexafit-badr/nexa-fit-desktop/releases/download/v$v/latest.yml"
+          $yml = $resp.Content
+          if ($yml -is [byte[]]) { $yml = [Text.Encoding]::UTF8.GetString($yml) }
           "latest.yml:"; $yml
           $declared = ([regex]'sha512:\s*(\S+)').Match($yml).Groups[1].Value
           $declaredSize = ([regex]'size:\s*(\d+)').Match($yml).Groups[1].Value
