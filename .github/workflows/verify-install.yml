@@ -77,39 +77,44 @@ jobs:
           $setup = Join-Path $env:RUNNER_TEMP 'dl\setup.exe'
           $p = Start-Process -FilePath $setup -ArgumentList '/S' -PassThru -Wait
           "installer exit code: $($p.ExitCode)"
-          $dir = Join-Path $env:LOCALAPPDATA 'Programs\Nexa Fit'
-          Start-Sleep -Seconds 5
-          "CHECK install dir exists : $(Test-Path $dir)"
-          if (Test-Path $dir) { Get-ChildItem $dir | Select-Object Name, Length | Format-Table -AutoSize | Out-String | Write-Host }
-          $exe = Join-Path $dir 'Nexa Fit.exe'
-          "CHECK Nexa Fit.exe present : $(Test-Path $exe)"
-          if (Test-Path $exe) { "installed exe version: " + (Get-Item $exe).VersionInfo.FileVersion }
+          Start-Sleep -Seconds 8
           $entry = Get-ChildItem 'HKCU:\Software\Microsoft\Windows\CurrentVersion\Uninstall' -ErrorAction SilentlyContinue |
                    ForEach-Object { Get-ItemProperty $_.PSPath } | Where-Object { $_.DisplayName -like 'Nexa Fit*' }
-          if ($entry) {
-            "CHECK uninstall entry       : $($entry.DisplayName)"
-            "CHECK uninstall version     : $($entry.DisplayVersion)"
-            "CHECK uninstall string      : $($entry.UninstallString)"
-            "CHECK install location      : $($entry.InstallLocation)"
-            "CHECK desktop shortcut      : $(Test-Path (Join-Path ([Environment]::GetFolderPath('Desktop')) 'Nexa Fit.lnk'))"
-            "CHECK start menu shortcut   : $(Test-Path (Join-Path $env:APPDATA 'Microsoft\Windows\Start Menu\Programs\Nexa Fit.lnk'))"
-          } else { throw 'no uninstall entry registered' }
-          if (-not (Test-Path $exe)) { throw 'Nexa Fit.exe was not installed' }
+          if (-not $entry) { throw 'no uninstall entry registered' }
+          $un = ($entry.UninstallString -replace '"', '')
+          $dir = Split-Path (($un -split ' /')[0])
+          "resolved install dir: $dir"
+          "CHECK uninstall entry       : $($entry.DisplayName)"
+          "CHECK uninstall version     : $($entry.DisplayVersion)"
+          "CHECK uninstall scope       : $(if ($un -match '/currentuser') { 'per-user, no admin' } else { 'machine-wide' })"
+          "CHECK install dir exists    : $(Test-Path $dir)"
+          if (Test-Path $dir) { Get-ChildItem $dir | Select-Object Name, Length | Format-Table -AutoSize | Out-String | Write-Host }
+          $exe = Get-ChildItem $dir -Filter '*.exe' -ErrorAction SilentlyContinue | Where-Object { $_.Name -notlike 'Uninstall*' } | Select-Object -First 1
+          "CHECK app exe               : $(if ($exe) { $exe.FullName } else { 'MISSING' })"
+          if ($exe) { "app exe version: " + $exe.VersionInfo.FileVersion }
+          "CHECK desktop shortcut      : $(Test-Path (Join-Path ([Environment]::GetFolderPath('Desktop')) 'Nexa Fit.lnk'))"
+          "CHECK start menu shortcut   : $(Test-Path (Join-Path $env:APPDATA 'Microsoft\Windows\Start Menu\Programs\Nexa Fit.lnk'))"
+          if (-not $exe) { throw 'the app exe was not installed' }
+          $dir | Out-File -FilePath (Join-Path $env:RUNNER_TEMP 'installdir.txt') -Encoding utf8
+          $exe.FullName | Out-File -FilePath (Join-Path $env:RUNNER_TEMP 'appexe.txt') -Encoding utf8
 
       - name: Run the installed app and prove it talks to the live site
         shell: pwsh
         run: |
-          $exe = Join-Path $env:LOCALAPPDATA 'Programs\Nexa Fit\Nexa Fit.exe'
+          $exe = (Get-Content (Join-Path $env:RUNNER_TEMP 'appexe.txt') -Raw).Trim()
           $stampFile = Join-Path $env:APPDATA 'Nexa Fit\build-stamp.txt'
           if (Test-Path $stampFile) { Remove-Item $stampFile -Force }
+          "launching: $exe"
           $p = Start-Process -FilePath $exe -PassThru
-          Start-Sleep -Seconds 40
+          Start-Sleep -Seconds 45
+          $procs = Get-Process -Name 'Nexa Fit' -ErrorAction SilentlyContinue
           "CHECK installed app alive        : $(-not $p.HasExited)"
+          "processes named Nexa Fit         : $(if ($procs) { ($procs | Measure-Object).Count } else { 0 })"
+          if ($procs) { $procs | Select-Object Id, ProcessName, WorkingSet | Format-Table -AutoSize | Out-String | Write-Host }
           $stamp = if (Test-Path $stampFile) { (Get-Content $stampFile -Raw).Trim() } else { '' }
           "CHECK build stamp written        : '$stamp'"
           "CHECK stamp equals live build    : $($stamp -eq '${{ inputs.expected_build }}')"
-          Get-Process -Name 'Nexa Fit' -ErrorAction SilentlyContinue | Select-Object Id, ProcessName, WorkingSet | Format-Table -AutoSize | Out-String | Write-Host
-          if (-not $p.HasExited) { Stop-Process -Id $p.Id -Force }
+          if ($procs) { $procs | Stop-Process -Force }
           if ($stamp -ne '${{ inputs.expected_build }}') { throw "the app did not pick up the live build stamp ($stamp)" }
 
       - name: Updater reads the real published feed
@@ -135,13 +140,15 @@ jobs:
       - name: Uninstall and check what survives
         shell: pwsh
         run: |
-          $dir = Join-Path $env:LOCALAPPDATA 'Programs\Nexa Fit'
+          $dir = (Get-Content (Join-Path $env:RUNNER_TEMP 'installdir.txt') -Raw).Trim()
           $un = Join-Path $dir 'Uninstall Nexa Fit.exe'
+          "uninstalling: $un"
           if (Test-Path $un) { $p = Start-Process -FilePath $un -ArgumentList '/S' -PassThru -Wait; "uninstall exit code: $($p.ExitCode)" }
-          Start-Sleep -Seconds 10
+          Start-Sleep -Seconds 15
           "CHECK install dir removed : $(-not (Test-Path $dir))"
           $entry = Get-ChildItem 'HKCU:\Software\Microsoft\Windows\CurrentVersion\Uninstall' -ErrorAction SilentlyContinue |
                    ForEach-Object { Get-ItemProperty $_.PSPath } | Where-Object { $_.DisplayName -like 'Nexa Fit*' }
           "CHECK uninstall entry gone: $(-not $entry)"
-          "CHECK user settings kept  : $(Test-Path (Join-Path $env:APPDATA 'Nexa Fit'))"
-          Get-ChildItem (Join-Path $env:APPDATA 'Nexa Fit') -ErrorAction SilentlyContinue | Select-Object Name | Format-Table -AutoSize | Out-String | Write-Host
+          $userData = Join-Path $env:APPDATA 'Nexa Fit'
+          "CHECK user settings kept  : $(Test-Path $userData)"
+          if (Test-Path $userData) { Get-ChildItem $userData | Select-Object Name | Format-Table -AutoSize | Out-String | Write-Host }
