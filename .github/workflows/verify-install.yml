@@ -120,17 +120,21 @@ jobs:
       - name: Updater reads the real published feed
         shell: pwsh
         run: |
-          $out = & npx electron test/updater-probe.js 2>&1 | Out-String
+          $probe = '.probe'
+          New-Item -ItemType Directory -Force -Path $probe | Out-Null
+          Copy-Item test/updater-probe.js (Join-Path $probe 'probe.js') -Force
+          '{ "name": "nexafit-updater-probe", "version": "${{ inputs.version }}", "main": "probe.js" }' | Set-Content (Join-Path $probe 'package.json') -Encoding utf8
+          $out = & npx electron $probe 2>&1 | Out-String
           Write-Host $out
-          "CHECK real feed reported no update at 1.0.8 : $($out -match 'RESULT update-not-available latest=1\.0\.8')"
-          if ($out -notmatch 'RESULT update-not-available latest=1\.0\.8') { throw 'updater did not read the published feed as expected' }
+          "CHECK real feed reported no update at ${{ inputs.version }} : $($out -match 'RESULT update-not-available latest=${{ inputs.version }}')"
+          if ($out -notmatch "RESULT update-not-available latest=${{ inputs.version }}") { throw 'updater did not read the published feed as expected' }
         env:
           PROBE_MODE: real
 
       - name: Updater finds a newer version on a test feed
         shell: pwsh
         run: |
-          $out = & npx electron test/updater-probe.js 2>&1 | Out-String
+          $out = & npx electron .probe 2>&1 | Out-String
           Write-Host $out
           "CHECK test feed reported update 1.0.9 : $($out -match 'RESULT update-available version=1\.0\.9')"
           if ($out -notmatch 'RESULT update-available version=1\.0\.9') { throw 'updater did not detect the newer version' }

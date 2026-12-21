@@ -15,7 +15,7 @@ let server = null;
 let finished = false;
 
 function writeDevConfig(lines) {
-  fs.writeFileSync(path.join(__dirname, '..', 'dev-app-update.yml'), lines.join('\n') + '\n');
+  fs.writeFileSync(path.join(app.getAppPath(), 'dev-app-update.yml'), lines.join('\n') + '\n');
 }
 
 function finish(line) {
@@ -27,7 +27,7 @@ function finish(line) {
 }
 
 app.whenReady().then(async () => {
-  console.log('PROBE mode=' + MODE + ' runningVersion=' + app.getVersion());
+  console.log('PROBE mode=' + MODE + ' runningVersion=' + app.getVersion() + ' appPath=' + app.getAppPath());
   autoUpdater.forceDevUpdateConfig = true;
   autoUpdater.autoDownload = false;
   autoUpdater.logger = {
