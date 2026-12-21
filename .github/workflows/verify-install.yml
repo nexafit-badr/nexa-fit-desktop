@@ -149,10 +149,38 @@ jobs:
           "uninstalling: $un"
           if (Test-Path $un) { $p = Start-Process -FilePath $un -ArgumentList '/S' -PassThru -Wait; "uninstall exit code: $($p.ExitCode)" }
           Start-Sleep -Seconds 15
-          "CHECK install dir removed : $(-not (Test-Path $dir))"
           $entry = Get-ChildItem 'HKCU:\Software\Microsoft\Windows\CurrentVersion\Uninstall' -ErrorAction SilentlyContinue |
                    ForEach-Object { Get-ItemProperty $_.PSPath } | Where-Object { $_.DisplayName -like 'Nexa Fit*' }
           "CHECK uninstall entry gone: $(-not $entry)"
           $userData = Join-Path $env:APPDATA 'Nexa Fit'
           "CHECK user settings kept  : $(Test-Path $userData)"
-          if (Test-Path $userData) { Get-ChildItem $userData | Select-Object Name | Format-Table -AutoSize | Out-String | Write-Host }
+
+          function Report-Dir($tag) {
+            if (-not (Test-Path $dir)) { "DIR-STATE[$tag]: removed completely"; return }
+            $files = @(Get-ChildItem $dir -Recurse -File -Force -ErrorAction SilentlyContinue)
+            $dirs  = @(Get-ChildItem $dir -Recurse -Directory -Force -ErrorAction SilentlyContinue)
+            "DIR-STATE[$tag]: exists, files=$($files.Count), dirs=$($dirs.Count)"
+            if ($files.Count -gt 0) {
+              $files | Sort-Object Length -Descending | Select-Object @{n='rel';e={$_.FullName.Substring($dir.Length)}}, Length, LastWriteTime | Format-Table -AutoSize | Out-String | Write-Host
+            }
+          }
+
+          Report-Dir 'after-15s'
+          Start-Sleep -Seconds 30
+          Report-Dir 'after-45s'
+
+          if (Test-Path $dir) {
+            $probe = Join-Path $dir 'uninstall-probe.txt'
+            try {
+              Set-Content -Path $probe -Value 'probe' -ErrorAction Stop
+              Remove-Item $probe -Force -ErrorAction Stop
+              "WRITABLE: the folder is still writable, so Windows is not holding it"
+            } catch { "WRITABLE: no - $($_.Exception.Message)" }
+            try {
+              Remove-Item $dir -Recurse -Force -ErrorAction Stop
+              "CHECK leftovers deletable now : True (folder removed by hand)"
+            } catch {
+              "CHECK leftovers deletable now : False - $($_.Exception.Message)"
+            }
+            if (Test-Path $dir) { Report-Dir 'after-delete-attempt' }
+          }
