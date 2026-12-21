@@ -1,0 +1,48 @@
+name: Build Windows installer
+
+# Pushing a tag like v1.0.8 builds the installer on a real Windows machine and
+# publishes it, with latest.yml, to this repo's releases. The app's self-updater
+# reads latest.yml, so a published release is what makes auto-update work.
+on:
+  push:
+    tags: ['v*']
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+jobs:
+  build:
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '20'
+
+      - name: Install dependencies
+        run: npm install --no-audit --no-fund
+
+      - name: Build and publish
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          CSC_IDENTITY_AUTO_DISCOVERY: 'false'
+        run: npx electron-builder --win nsis --publish always
+
+      - name: Show what was produced
+        shell: pwsh
+        run: |
+          Get-ChildItem dist | Select-Object Name, Length | Format-Table -AutoSize
+          Get-ChildItem dist -Filter *.exe | ForEach-Object {
+            "$($_.Name)  $((Get-FileHash $_.FullName -Algorithm SHA256).Hash.ToLower())"
+          }
+
+      - name: Keep the installer as a run artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: nexa-fit-windows
+          path: |
+            dist/*.exe
+            dist/latest.yml
+          if-no-files-found: error

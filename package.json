@@ -1,0 +1,75 @@
+{
+  "name": "nexa-fit-desktop",
+  "productName": "Nexa Fit",
+  "version": "1.0.8",
+  "description": "Nexa Fit admin as a Windows desktop app",
+  "main": "main.js",
+  "author": "Nexa Fit",
+  "license": "UNLICENSED",
+  "private": true,
+  "scripts": {
+    "start": "electron .",
+    "dist": "electron-builder --win nsis --publish always",
+    "dist:local": "electron-builder --win nsis --publish never"
+  },
+  "dependencies": {
+    "electron-updater": "6.3.9"
+  },
+  "devDependencies": {
+    "electron": "33.4.11",
+    "electron-builder": "24.13.3"
+  },
+  "build": {
+    "appId": "com.nexafit.desktop",
+    "productName": "Nexa Fit",
+    "copyright": "Nexa Fit",
+    "asar": true,
+    "directories": {
+      "output": "dist",
+      "buildResources": "build"
+    },
+    "files": [
+      "main.js",
+      "preload.js",
+      "package.json",
+      "audio/**/*"
+    ],
+    "win": {
+      "target": [
+        {
+          "target": "nsis",
+          "arch": [
+            "x64"
+          ]
+        },
+        {
+          "target": "zip",
+          "arch": [
+            "x64"
+          ]
+        }
+      ],
+      "icon": "build/icon.ico",
+      "artifactName": "NexaFit-Setup-${version}.${ext}"
+    },
+    "nsis": {
+      "oneClick": true,
+      "perMachine": false,
+      "allowElevation": false,
+      "createDesktopShortcut": true,
+      "createStartMenuShortcut": true,
+      "shortcutName": "Nexa Fit",
+      "runAfterFinish": true,
+      "deleteAppDataOnUninstall": false,
+      "artifactName": "NexaFit-Setup-${version}.${ext}"
+    },
+    "publish": [
+      {
+        "provider": "github",
+        "owner": "nexafit-badr",
+        "repo": "nexa-fit-desktop",
+        "releaseType": "release"
+      }
+    ]
+  }
+}
