@@ -1,7 +1,7 @@
 {
  "name": "nexa-fit-desktop",
  "productName": "Nexa Fit",
- "version": "1.0.9",
+ "version": "1.0.10",
  "description": "Nexa Fit admin as a Windows desktop app",
  "main": "main.js",
  "author": "Nexa Fit",
